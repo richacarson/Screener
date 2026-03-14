@@ -411,19 +411,74 @@ function ScoreCard({ data, inspireData, rawPaste, onPasteChange, inspireExpanded
   );
 }
 
+// ── LocalStorage helpers ──
+function loadFromStorage(key, fallback) {
+  try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; }
+  catch { return fallback; }
+}
+function saveToStorage(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+}
+
+// ── API Key Gate ──
+function ApiKeyGate({ onSubmit }) {
+  const [key, setKey] = useState("");
+  return (
+    <div style={{ minHeight: "100vh", background: BRAND.cream, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+      <div style={{ maxWidth: 440, width: "100%", textAlign: "center" }}>
+        <div style={{ width: 72, height: 72, borderRadius: "50%", background: BRAND.navy, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'Playfair Display',serif", fontSize: 30, fontWeight: 900, color: BRAND.sage, margin: "0 auto 20px" }}>I</div>
+        <div style={{ fontFamily: "'Playfair Display',Georgia,serif", fontSize: 26, fontWeight: 700, color: BRAND.navy, marginBottom: 6 }}>IOWN Screener</div>
+        <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: BRAND.sage, letterSpacing: 2, textTransform: "uppercase", marginBottom: 24 }}>Return on Intention</div>
+        <div style={{ fontFamily: "'EB Garamond',Georgia,serif", fontSize: 15, color: BRAND.muted, lineHeight: 1.6, marginBottom: 28 }}>
+          This screener uses the Anthropic API with web search to analyze stocks in real time. Enter your API key to get started — it stays in your browser only.
+        </div>
+        <div style={{ background: "#fff", border: `1px solid ${BRAND.border}`, borderRadius: 8, padding: 20 }}>
+          <label style={{ display: "block", fontFamily: "'DM Mono',monospace", fontSize: 9, fontWeight: 700, color: BRAND.navy, letterSpacing: 1.5, textTransform: "uppercase", marginBottom: 8, textAlign: "left" }}>Anthropic API Key</label>
+          <input value={key} onChange={e => setKey(e.target.value)} onKeyDown={e => e.key === "Enter" && key.trim() && onSubmit(key.trim())}
+            placeholder="sk-ant-api03-..."
+            type="password"
+            style={{ width: "100%", padding: "10px 12px", border: `1px solid ${BRAND.border}`, borderRadius: 6, fontFamily: "'DM Mono',monospace", fontSize: 13, color: BRAND.ink, background: BRAND.cream, marginBottom: 12 }} />
+          <button onClick={() => key.trim() && onSubmit(key.trim())} style={{
+            width: "100%", padding: "10px 16px", background: BRAND.sage, borderRadius: 6, color: "#fff",
+            fontFamily: "'DM Mono',monospace", fontSize: 12, fontWeight: 600, letterSpacing: 1, textTransform: "uppercase",
+            opacity: key.trim() ? 1 : 0.5, transition: "opacity 0.2s"
+          }}>Enter Screener</button>
+          <div style={{ fontFamily: "'EB Garamond',serif", fontSize: 11, color: BRAND.muted, marginTop: 10 }}>
+            Your key is stored locally and never sent to any server except Anthropic's API directly.
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── MAIN APP ──
 export default function IOWNScreener() {
+  const [apiKey, setApiKey] = useState(() => loadFromStorage("iown_api_key", null));
   const [customTicker, setCustomTicker] = useState("");
   const [loading, setLoading] = useState(false);
   const [loadingTicker, setLoadingTicker] = useState("");
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
-  const [history, setHistory] = useState([]);
+  const [history, setHistory] = useState(() => loadFromStorage("iown_history", []));
   const [filter, setFilter] = useState("all");
-  const [addedTickers, setAddedTickers] = useState([]);
+  const [addedTickers, setAddedTickers] = useState(() => loadFromStorage("iown_prospects", []));
   const [selectedTicker, setSelectedTicker] = useState("");
-  const [inspirePastes, setInspirePastes] = useState({});
+  const [inspirePastes, setInspirePastes] = useState(() => loadFromStorage("iown_inspire", {}));
   const [inspireExpanded, setInspireExpanded] = useState({});
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  // API key gate
+  function handleApiKey(key) {
+    setApiKey(key);
+    saveToStorage("iown_api_key", key);
+  }
+  function handleLogout() {
+    setApiKey(null);
+    localStorage.removeItem("iown_api_key");
+  }
+
+  if (!apiKey) return <ApiKeyGate onSubmit={handleApiKey} />;
 
   const allTickers = [...ALL_HOLDINGS, ...addedTickers];
   const filteredTickers = filter === "all" ? allTickers : filter === "dividend" ? DIVIDEND : filter === "growth" ? GROWTH : filter === "etf" ? ETFS : addedTickers;
@@ -434,7 +489,11 @@ export default function IOWNScreener() {
 
   const setCurrentPaste = useCallback((val) => {
     if (!result) return;
-    setInspirePastes(prev => ({ ...prev, [result.ticker]: val }));
+    setInspirePastes(prev => {
+      const next = { ...prev, [result.ticker]: val };
+      saveToStorage("iown_inspire", next);
+      return next;
+    });
     const parsed = parseInspirePaste(val);
     if (parsed && parsed.score !== null) setInspireExpanded(prev => ({ ...prev, [result.ticker]: false }));
   }, [result]);
@@ -466,7 +525,7 @@ export default function IOWNScreener() {
     try {
       const response = await fetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
         body: JSON.stringify({
           model: "claude-sonnet-4-20250514",
           max_tokens: 4000,
@@ -491,7 +550,11 @@ Then return your evaluation as the specified JSON object ONLY. No other text.` }
       const parsed = JSON.parse(jsonStr.replace(/```json|```/g, "").trim());
       parsed.sleeve = SLEEVE_OF(t); parsed.ticker = t;
       setResult(parsed);
-      setHistory(prev => [parsed, ...prev.filter(h => h.ticker !== t)].slice(0, 30));
+      setHistory(prev => {
+        const next = [parsed, ...prev.filter(h => h.ticker !== t)].slice(0, 30);
+        saveToStorage("iown_history", next);
+        return next;
+      });
     } catch (err) {
       console.error(err); setError(err.message || "Something went wrong.");
     } finally { setLoading(false); setLoadingTicker(""); }
@@ -499,9 +562,15 @@ Then return your evaluation as the specified JSON object ONLY. No other text.` }
 
   function handleAdd() {
     const t = customTicker.trim().toUpperCase();
-    if (t && !allTickers.includes(t)) setAddedTickers(prev => [...prev, t]);
+    if (t && !allTickers.includes(t)) {
+      setAddedTickers(prev => {
+        const next = [...prev, t];
+        saveToStorage("iown_prospects", next);
+        return next;
+      });
+    }
     setCustomTicker("");
-    if (t) runScreen(t);
+    if (t) { runScreen(t); setSidebarOpen(false); }
   }
 
   return (
@@ -510,22 +579,38 @@ Then return your evaluation as the specified JSON object ONLY. No other text.` }
 
       <div style={{ background: BRAND.navy, padding: "12px 22px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          {/* Mobile hamburger */}
+          <button onClick={() => setSidebarOpen(prev => !prev)} className="mobile-only" style={{
+            display: "none", width: 28, height: 28, alignItems: "center", justifyContent: "center",
+            color: "#fff", fontSize: 18, lineHeight: 1
+          }}>☰</button>
           <div style={{ width: 28, height: 28, borderRadius: "50%", background: BRAND.sage, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'Playfair Display',serif", fontSize: 13, fontWeight: 900, color: BRAND.navy }}>I</div>
           <div>
             <div style={{ fontFamily: "'Playfair Display',Georgia,serif", fontSize: 16, fontWeight: 700, color: "#fff" }}>IOWN Screener</div>
             <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 7, color: BRAND.sage, letterSpacing: 2, textTransform: "uppercase" }}>Return on Intention · 8 Dimensions + Sinek + Inspire</div>
           </div>
         </div>
-        <div style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: BRAND.muted }}>
-          <span style={{ color: BRAND.sageLight }}>{ALL_HOLDINGS.length}</span> holdings
-          {addedTickers.length > 0 && <> · <span style={{ color: BRAND.goldLight }}>{addedTickers.length}</span> prospects</>}
-          {history.length > 0 && <> · <span style={{ color: "#fff" }}>{history.length}</span> screened</>}
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <div className="hide-mobile" style={{ fontFamily: "'DM Mono',monospace", fontSize: 9, color: BRAND.muted }}>
+            <span style={{ color: BRAND.sageLight }}>{ALL_HOLDINGS.length}</span> holdings
+            {addedTickers.length > 0 && <> · <span style={{ color: BRAND.goldLight }}>{addedTickers.length}</span> prospects</>}
+            {history.length > 0 && <> · <span style={{ color: "#fff" }}>{history.length}</span> screened</>}
+          </div>
+          <button onClick={handleLogout} style={{
+            padding: "4px 10px", borderRadius: 4, border: `1px solid ${BRAND.muted}`,
+            fontFamily: "'DM Mono',monospace", fontSize: 8, color: BRAND.muted, letterSpacing: 1, textTransform: "uppercase"
+          }}>Sign Out</button>
         </div>
       </div>
 
-      <div style={{ display: "flex", minHeight: "calc(100vh - 52px)" }}>
+      <div style={{ display: "flex", minHeight: "calc(100vh - 52px)", position: "relative" }}>
+        {/* Mobile overlay */}
+        {sidebarOpen && <div className="sidebar-overlay" onClick={() => setSidebarOpen(false)} style={{
+          display: "none", position: "fixed", inset: 0, background: "rgba(0,0,0,0.4)", zIndex: 90
+        }} />}
+
         {/* Sidebar */}
-        <div style={{ width: 200, background: "#fff", borderRight: `1px solid ${BRAND.border}`, display: "flex", flexDirection: "column" }}>
+        <div className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`} style={{ width: 200, background: "#fff", borderRight: `1px solid ${BRAND.border}`, display: "flex", flexDirection: "column", flexShrink: 0 }}>
           <div style={{ padding: "10px 10px 6px" }}>
             <div style={{ display: "flex", gap: 4 }}>
               <input value={customTicker} onChange={e => setCustomTicker(e.target.value.toUpperCase())}
@@ -554,6 +639,7 @@ Then return your evaluation as the specified JSON object ONLY. No other text.` }
                 <button key={t} onClick={() => {
                   if (hi) { setSelectedTicker(t); setResult(hi); setError(null); }
                   else runScreen(t);
+                  setSidebarOpen(false);
                 }} style={{
                   display: "flex", alignItems: "center", gap: 5, width: "100%", padding: "4px 6px", borderRadius: 4, textAlign: "left",
                   background: isSel ? BRAND.cream : "transparent", marginBottom: 1,
