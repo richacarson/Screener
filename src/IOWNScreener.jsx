@@ -478,15 +478,6 @@ export default function IOWNScreener() {
     localStorage.removeItem("iown_api_key");
   }
 
-  if (!apiKey) return <ApiKeyGate onSubmit={handleApiKey} />;
-
-  const allTickers = [...ALL_HOLDINGS, ...addedTickers];
-  const filteredTickers = filter === "all" ? allTickers : filter === "dividend" ? DIVIDEND : filter === "growth" ? GROWTH : filter === "etf" ? ETFS : addedTickers;
-
-  const currentPaste = result ? (inspirePastes[result.ticker] || "") : "";
-  const currentInspire = parseInspirePaste(currentPaste);
-  const isInspireExpanded = result ? (inspireExpanded[result.ticker] ?? !currentInspire) : false;
-
   const setCurrentPaste = useCallback((val) => {
     if (!result) return;
     setInspirePastes(prev => {
@@ -503,12 +494,15 @@ export default function IOWNScreener() {
     setInspireExpanded(prev => ({ ...prev, [result.ticker]: !prev[result.ticker] }));
   }, [result]);
 
+  const currentPasteForDownload = result ? (inspirePastes[result.ticker] || "") : "";
+  const currentInspireForDownload = parseInspirePaste(currentPasteForDownload);
+
   const downloadJSON = useCallback(() => {
     if (!result) return;
     const exportData = {
       ...result,
       screened_date: new Date().toISOString().split("T")[0],
-      inspire_insight: currentInspire ? { score: currentInspire.score, positives: currentInspire.positives, negatives: currentInspire.negatives } : null,
+      inspire_insight: currentInspireForDownload ? { score: currentInspireForDownload.score, positives: currentInspireForDownload.positives, negatives: currentInspireForDownload.negatives } : null,
     };
     const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -516,7 +510,16 @@ export default function IOWNScreener() {
     a.download = `IOWN_Screen_${result.ticker}_${new Date().toISOString().split("T")[0]}.json`;
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     URL.revokeObjectURL(url);
-  }, [result, currentInspire]);
+  }, [result, currentInspireForDownload]);
+
+  if (!apiKey) return <ApiKeyGate onSubmit={handleApiKey} />;
+
+  const allTickers = [...ALL_HOLDINGS, ...addedTickers];
+  const filteredTickers = filter === "all" ? allTickers : filter === "dividend" ? DIVIDEND : filter === "growth" ? GROWTH : filter === "etf" ? ETFS : addedTickers;
+
+  const currentPaste = result ? (inspirePastes[result.ticker] || "") : "";
+  const currentInspire = parseInspirePaste(currentPaste);
+  const isInspireExpanded = result ? (inspireExpanded[result.ticker] ?? !currentInspire) : false;
 
   async function runScreen(ticker) {
     if (!ticker) return;
